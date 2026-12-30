@@ -1,0 +1,82 @@
+# Input file for pgscrape. Every option is here with its default; delete what you do not need.
+# Only version, source, output.folder and select are required.
+version: 1
+
+# Database addresses, without passwords. ${NAME} reads an environment variable.
+source: postgresql://source-db:5432/app
+# baseline: ./out/v1                               # diff only: a database address or an earlier output folder
+# target: postgresql://target-db:5432/app          # apply and verify only
+# scratch: postgresql://scratch-db:5432/postgres   # only when source and baseline versions differ
+
+output:
+  folder: ./out/v1                # relative to this file
+  format: insert                  # insert | copy
+  single_file: false              # true: one file that any SQL client can run
+
+select:
+  schemas: [app]                  # names or patterns with *; quote a pattern that starts with *
+  exclude_schemas: []             # an exclusion always wins
+  tables: []                      # schema.table, added to the schemas above, such as ['billing.plan_*']
+  exclude_tables: []
+  structure: true                 # false: rows only
+
+data:
+  tables: []                      # tables whose rows are copied, such as ['app.config_*']
+  exclude_tables: []              # of those, tables that are created without rows
+  max_rows: 100000                # per table; above it, pgscrape asks first
+  no_key: error                   # diff of a table without a key: error | skip | replace
+  large_objects: false            # needs large_object_columns under tables
+
+include:                          # related objects; `pgscrape inspect` shows what there is
+  all: false                      # everything except owner, privileges, default_privileges, roles, user_mappings,
+                                  # publications, subscriptions, event_triggers, tablespaces, database_settings
+  foreign_keys: false
+  indexes: false
+  views: false                  # also views that read a selected table from another schema
+  materialized_views: false
+  triggers: false               # with the functions they call
+  functions: false              # all in the selected schemas; needed ones are always added
+  policies: false               # row-level security
+  comments: false
+  privileges: false             # grants; the roles must exist on the target
+  owner: false                  # the roles must exist on the target
+  rules: false
+  extended_statistics: false
+  security_labels: false
+  types: false                  # all in the selected schemas; needed ones are always added
+  sequences: false              # the same, for sequences no table owns
+  operators: false              # operators, operator classes and casts
+  collations: false             # and encoding conversions
+  text_search: false
+  extensions: false             # all installed; needed ones are always added
+  languages: false
+  foreign_data: false           # wrappers, servers and foreign tables, without rows
+  user_mappings: false
+  publications: false           # those with a selected table
+  subscriptions: false          # created disabled
+  event_triggers: false         # they affect every later structure change on the target
+  default_privileges: false
+  roles: false                  # creates missing roles, without passwords
+  database_settings: false      # from ALTER DATABASE ... SET
+  tablespaces: false            # they must exist on the target
+  secrets: redact                 # passwords of user mappings and subscriptions: redact | keep
+  outside_foreign_keys: omit      # foreign keys to tables that are not selected: omit | include | error
+  expand_views: false             # true: add tables that a view also needs, without rows
+
+diff:
+  locks: none                     # none | brief | any
+  lock_timeout: 2s
+  target_triggers: fire           # fire | disable
+  allow_destructive: []           # drop, delete, cascade, rewrite, or all; better given per run with --set
+
+# Settings for single tables:
+# tables:
+#   app.config_rules:
+#     where: "tenant_id IS NULL"
+#     ignore_columns: [updated_at]    # diff only
+#     redact_columns: [api_secret]    # hidden in the report
+#   app.config_flags:
+#     key: [environment, name]        # used when there is no primary key
+
+# renames:
+#   - { table: app.config_rules, column: descr, to: description }

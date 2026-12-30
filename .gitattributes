@@ -1,0 +1,2 @@
+# LF on every OS: generated SQL must be identical everywhere, and tests compare files byte by byte.
+* text=auto eol=lf

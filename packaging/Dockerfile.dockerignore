@@ -1,0 +1,3 @@
+# Only the JAR goes to Docker: output folders can lie here, and they hold real values.
+*
+!target/pgscrape-*-all.jar

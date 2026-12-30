@@ -1,0 +1,352 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "pgscrape input file",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "source": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Database address without a password: postgresql://host:5432/database"
+    },
+    "baseline": {
+      "type": "string",
+      "minLength": 1,
+      "description": "diff only: a database address or an earlier output folder"
+    },
+    "target": {
+      "type": "string",
+      "minLength": 1,
+      "description": "apply and verify only"
+    },
+    "scratch": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Only when the source and baseline versions differ"
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "folder": {
+          "type": "string",
+          "minLength": 1
+        },
+        "format": {
+          "enum": [
+            "insert",
+            "copy"
+          ]
+        },
+        "single_file": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "folder"
+      ]
+    },
+    "select": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schemas": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "exclude_schemas": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "tables": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "exclude_tables": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "structure": {
+          "type": "boolean"
+        }
+      }
+    },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tables": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "exclude_tables": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "max_rows": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "no_key": {
+          "enum": [
+            "error",
+            "skip",
+            "replace"
+          ]
+        },
+        "large_objects": {
+          "type": "boolean"
+        }
+      }
+    },
+    "include": {
+      "if": {
+        "type": "string"
+      },
+      "then": {
+        "const": "all"
+      },
+      "else": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "all": {
+            "type": "boolean",
+            "description": "Turns on every kind except those that depend on roles, hold secrets or act on the whole database"
+          },
+          "foreign_keys": {
+            "type": "boolean"
+          },
+          "indexes": {
+            "type": "boolean"
+          },
+          "views": {
+            "type": "boolean"
+          },
+          "materialized_views": {
+            "type": "boolean"
+          },
+          "triggers": {
+            "type": "boolean"
+          },
+          "functions": {
+            "type": "boolean"
+          },
+          "policies": {
+            "type": "boolean"
+          },
+          "comments": {
+            "type": "boolean"
+          },
+          "privileges": {
+            "type": "boolean"
+          },
+          "owner": {
+            "type": "boolean"
+          },
+          "rules": {
+            "type": "boolean"
+          },
+          "extended_statistics": {
+            "type": "boolean"
+          },
+          "security_labels": {
+            "type": "boolean"
+          },
+          "types": {
+            "type": "boolean"
+          },
+          "sequences": {
+            "type": "boolean"
+          },
+          "operators": {
+            "type": "boolean"
+          },
+          "collations": {
+            "type": "boolean"
+          },
+          "text_search": {
+            "type": "boolean"
+          },
+          "extensions": {
+            "type": "boolean"
+          },
+          "languages": {
+            "type": "boolean"
+          },
+          "foreign_data": {
+            "type": "boolean"
+          },
+          "user_mappings": {
+            "type": "boolean"
+          },
+          "publications": {
+            "type": "boolean"
+          },
+          "subscriptions": {
+            "type": "boolean"
+          },
+          "event_triggers": {
+            "type": "boolean"
+          },
+          "default_privileges": {
+            "type": "boolean"
+          },
+          "roles": {
+            "type": "boolean"
+          },
+          "database_settings": {
+            "type": "boolean"
+          },
+          "tablespaces": {
+            "type": "boolean"
+          },
+          "secrets": {
+            "enum": [
+              "redact",
+              "keep"
+            ]
+          },
+          "outside_foreign_keys": {
+            "enum": [
+              "omit",
+              "include",
+              "error"
+            ]
+          },
+          "expand_views": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "diff": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "locks": {
+          "enum": [
+            "none",
+            "brief",
+            "any"
+          ]
+        },
+        "lock_timeout": {
+          "type": "string",
+          "pattern": "^[0-9]+(ms|s|min)$"
+        },
+        "target_triggers": {
+          "enum": [
+            "fire",
+            "disable"
+          ]
+        },
+        "allow_destructive": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "drop",
+              "delete",
+              "cascade",
+              "rewrite",
+              "all"
+            ]
+          }
+        }
+      }
+    },
+    "tables": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "where": {
+            "type": "string",
+            "minLength": 1
+          },
+          "key": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "ignore_columns": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "redact_columns": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "large_object_columns": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    },
+    "renames": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "table": {
+            "type": "string",
+            "minLength": 1
+          },
+          "column": {
+            "type": "string",
+            "minLength": 1
+          },
+          "to": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "table",
+          "to"
+        ]
+      }
+    }
+  },
+  "required": [
+    "version",
+    "source",
+    "output",
+    "select"
+  ]
+}

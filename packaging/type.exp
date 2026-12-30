@@ -1,0 +1,18 @@
+# Runs a command at a terminal, waits for the text in QUESTION and types ANSWER.
+# Called by smoke-test.sh; returns the code of the command.
+set timeout 60
+spawn -noecho {*}$argv
+expect {
+  -ex $env(QUESTION) {}
+  timeout { exit 98 }
+  eof { exit 97 }
+}
+# The question is printed before the terminal stops showing what is typed.
+expect -re {: |\] |\? }
+sleep 0.5
+send -- "$env(ANSWER)\r"
+expect {
+  eof {}
+  timeout { exit 96 }
+}
+exit [lindex [wait] 3]

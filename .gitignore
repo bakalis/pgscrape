@@ -1,0 +1,22 @@
+# Build output
+target/
+
+# Output of runs: SQL files, state/ and report.md contain real configuration values
+out/
+
+# Stored passwords; never commit
+.env
+.pgpass
+
+# Eclipse
+.classpath
+.factorypath
+.project
+.settings/
+
+# IntelliJ IDEA
+.idea/
+*.iml
+
+# macOS
+.DS_Store
