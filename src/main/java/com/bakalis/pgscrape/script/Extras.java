@@ -1,5 +1,6 @@
 package com.bakalis.pgscrape.script;
 
+import com.bakalis.pgscrape.PgscrapeException;
 import com.bakalis.pgscrape.catalog.DbObject;
 import com.bakalis.pgscrape.catalog.Kind;
 import com.bakalis.pgscrape.catalog.ObjectId;
@@ -10,6 +11,7 @@ import com.bakalis.pgscrape.snapshot.SqlText;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
 
@@ -55,7 +57,7 @@ public record Extras(
     var schemas =
         snapshot
             .query(
-                "SELECT nspname, pg_get_userbyid(nspowner) FROM pg_namespace ORDER BY 1",
+                "SELECT nspname, pgscrape_role(nspowner) FROM pg_namespace ORDER BY 1",
                 row -> new SchemaOwner(row.getString(1), row.getString(2)))
             .stream()
             .filter(schema -> kept.contains(schema.name()))
@@ -117,30 +119,40 @@ public record Extras(
       return List.of();
     }
     String list = names.stream().map(SqlText::literal).collect(Collectors.joining(", "));
-    return snapshot.query(
-        """
-        SELECT rolname, rolcanlogin, rolinherit, rolsuper, rolcreatedb, rolcreaterole,
-            rolreplication, rolbypassrls,
-            EXISTS (SELECT FROM pg_auth_members m WHERE m.member = r.oid) AS member
-          FROM pg_roles r WHERE rolname IN (%s) ORDER BY 1
-        """
-            .formatted(list),
-        row -> {
-          var special = new ArrayList<String>();
-          for (String right :
-              List.of("super", "createdb", "createrole", "replication", "bypassrls")) {
-            if (row.getBoolean("rol" + right)) {
-              special.add(right.equals("super") ? "SUPERUSER" : right.toUpperCase());
-            }
-          }
-          if (row.getBoolean("member")) {
-            special.add("memberships in other roles");
-          }
-          return new Role(
-              row.getString("rolname"),
-              row.getBoolean("rolcanlogin"),
-              row.getBoolean("rolinherit"),
-              special);
-        });
+    var sources = new TreeMap<String, String>();
+    var roles =
+        snapshot.query(
+            """
+            SELECT rolname, pgscrape_role(r.oid) AS name, rolcanlogin, rolinherit, rolsuper, rolcreatedb, rolcreaterole,
+                rolreplication, rolbypassrls,
+                EXISTS (SELECT FROM pg_auth_members m WHERE m.member = r.oid) AS member
+              FROM pg_roles r WHERE rolname IN (%s) ORDER BY 2
+            """
+                .formatted(list),
+            row -> {
+              var special = new ArrayList<String>();
+              for (String right :
+                  List.of("super", "createdb", "createrole", "replication", "bypassrls")) {
+                if (row.getBoolean("rol" + right)) {
+                  special.add(right.equals("super") ? "SUPERUSER" : right.toUpperCase());
+                }
+              }
+              if (row.getBoolean("member")) {
+                special.add("memberships in other roles");
+              }
+              String name = row.getString("name");
+              String other = sources.putIfAbsent(name, row.getString("rolname"));
+              if (other != null) {
+                throw new PgscrapeException(
+                    "role_mappings: %s and %s are both used, and would both be %s on the target"
+                        .formatted(other, row.getString("rolname"), name),
+                    2,
+                    null);
+              }
+              return new Role(
+                  name, row.getBoolean("rolcanlogin"), row.getBoolean("rolinherit"), special);
+            });
+    // Predefined ones exist on every server.
+    return roles.stream().filter(role -> !role.name().startsWith("pg_")).toList();
   }
 }

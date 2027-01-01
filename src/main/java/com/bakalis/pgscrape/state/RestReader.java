@@ -41,7 +41,7 @@ final class RestReader {
           UNION ALL SELECT classoid, objoid, objsubid, 'label ' || provider, label FROM pg_seclabel
           UNION ALL SELECT 'pg_class'::regclass, c.oid, 0, 'tablespace', t.spcname
             FROM pg_class c JOIN pg_tablespace t ON t.oid = c.reltablespace
-          UNION ALL SELECT o.classid, o.objid, 0, 'owner', pg_get_userbyid(o.owner) FROM (
+          UNION ALL SELECT o.classid, o.objid, 0, 'owner', pgscrape_role(o.owner) FROM (
             SELECT 'pg_class'::regclass::oid AS classid, oid AS objid, relowner AS owner FROM pg_class
               WHERE relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
             UNION ALL SELECT 'pg_proc'::regclass, oid, proowner FROM pg_proc
@@ -70,9 +70,9 @@ final class RestReader {
   /** Without the grantor, which only matters if others may pass on their rights. */
   private static final String GRANTS =
       """
-      SELECT q.classid::bigint, q.objid::bigint, q.attname, pg_get_userbyid(q.owner) AS owner,
+      SELECT q.classid::bigint, q.objid::bigint, q.attname, pgscrape_role(q.owner) AS owner,
           x.grantee = q.owner AS to_owner,
-          CASE WHEN x.grantee = 0 THEN '' ELSE pg_get_userbyid(x.grantee) END AS role,
+          CASE WHEN x.grantee = 0 THEN '' ELSE pgscrape_role(x.grantee) END AS role,
           x.privilege_type, x.is_grantable, x.grantee IS NOT NULL AS found,
           NOT EXISTS (SELECT FROM aclexplode(acldefault(q.type, q.owner)) d
             WHERE d.grantee = q.owner AND d.privilege_type <> 'MAINTAIN'
@@ -102,7 +102,7 @@ final class RestReader {
 
   private static final String DEFAULT_PRIVILEGES =
       """
-      SELECT a.oid::bigint, 'FOR ROLE ' || quote_ident(pg_get_userbyid(a.defaclrole))
+      SELECT a.oid::bigint, 'FOR ROLE ' || quote_ident(pgscrape_role(a.defaclrole))
             || coalesce(' IN SCHEMA ' || quote_ident(n.nspname), ''),
           CASE a.defaclobjtype WHEN 'r' THEN 'TABLES' WHEN 'S' THEN 'SEQUENCES'
             WHEN 'f' THEN 'FUNCTIONS' WHEN 'T' THEN 'TYPES' WHEN 'n' THEN 'SCHEMAS'
@@ -161,7 +161,7 @@ final class RestReader {
           LEFT JOIN LATERAL pg_options_to_table(s.srvoptions) o ON true
       UNION ALL
       SELECT 'pg_user_mapping'::regclass::oid, m.umid, 'USER MAPPING',
-          'FOR ' || CASE WHEN m.umuser = 0 THEN 'PUBLIC' ELSE quote_ident(m.usename) END
+          'FOR ' || CASE WHEN m.umuser = 0 THEN 'PUBLIC' ELSE quote_ident(pgscrape_role(m.umuser)) END
             || ' SERVER ' || quote_ident(m.srvname), '', NULL, o.option_name, o.option_value
         FROM pg_user_mappings m LEFT JOIN LATERAL pg_options_to_table(m.umoptions) o ON true
       ORDER BY 3, 4, 7
@@ -185,8 +185,14 @@ final class RestReader {
         .query(
             """
             SELECT k.classid::bigint, k.objid::bigint,
-                (pg_identify_object(k.classid, k.objid, 0)).identity
+                CASE WHEN m.umuser <> 0 THEN pgscrape_role(m.umuser) || substr(i.identity, length(m.usename) + 1)
+                  WHEN a.oid IS NOT NULL THEN 'for role ' || quote_ident(pgscrape_role(a.defaclrole))
+                    || substr(i.identity, length('for role ' || quote_ident(pg_get_userbyid(a.defaclrole))) + 1)
+                  ELSE i.identity END
               FROM unnest('{%s}'::oid[], '{%s}'::oid[]) AS k(classid, objid)
+                CROSS JOIN LATERAL pg_identify_object(k.classid, k.objid, 0) i
+                LEFT JOIN pg_user_mappings m ON k.classid = 'pg_user_mapping'::regclass AND m.umid = k.objid
+                LEFT JOIN pg_default_acl a ON k.classid = 'pg_default_acl'::regclass AND a.oid = k.objid
             """
                 .formatted(
                     objects.stream()

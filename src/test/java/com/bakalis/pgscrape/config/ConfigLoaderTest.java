@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -103,6 +104,77 @@ class ConfigLoaderTest {
           .hasMessageContaining("contains a password")
           .hasMessageNotContaining("hunter2");
     }
+  }
+
+  private static final String WITH_ACCOUNT =
+      MINIMAL.replace(
+          "source: postgresql://db:5433/app",
+          "source:\n  address: postgresql://db:5433/app\n  username: ${DB_HOST}\n  password: ${DB_HOST}");
+
+  @Test
+  void aConnectionCanHaveAUsernameAndPassword() {
+    var config = load(WITH_ACCOUNT, Map.of());
+    assertThat(config.source()).hasToString("db:5433/app");
+    assertThat(config.account("source")).isEqualTo(new Account("from-env", "from-env", List.of()));
+    assertThat(config.account("target")).isEqualTo(Account.NONE);
+    assertThat(config.toString() + config.resolved()).doesNotContain("password");
+    assertThat(config.resolved()).doesNotContainKeys("source", "target", "output");
+
+    // The name of a folder, or an address without more, is enough as before.
+    var overridden = load(WITH_ACCOUNT, Map.of("source", "postgresql://other/app"));
+    assertThat(overridden.account("source")).isEqualTo(Account.NONE);
+    assertThat(load(MINIMAL, Map.of("source.username", "bob")).account("source").username())
+        .isEqualTo("bob");
+  }
+
+  @Test
+  void anUnsetLoginOnlyMattersOnceItIsUsed() {
+    var config =
+        load(
+            MINIMAL
+                + "target:\n  address: postgresql://t/app\n  username: bob\n  password: ${NOPE}\n",
+            Map.of());
+    assertThat(config.account("target")).isEqualTo(new Account("bob", null, List.of("NOPE")));
+  }
+
+  @Test
+  void aPasswordIsNeverTakenFromTheCommandOrRepeated() {
+    for (var override :
+        List.of(
+            Map.of("source.password", "hunter2"),
+            Map.of("source", "{ address: 'postgresql://db/app', password: hunter2 }"))) {
+      assertThatThrownBy(() -> load(MINIMAL, override))
+          .hasMessageContaining("can be seen by others")
+          .hasMessageNotContaining("hunter2");
+    }
+    for (String wrong :
+        List.of("password: 471147114711", "password: [hunter2]", "passwort: hunter2")) {
+      assertThatThrownBy(() -> load(WITH_ACCOUNT.replace("password: ${DB_HOST}", wrong), Map.of()))
+          .hasMessageContaining("source.passwor")
+          .hasMessageNotContaining("hunter2")
+          .hasMessageNotContaining("4711");
+    }
+  }
+
+  @Test
+  void aLoginIsGivenOnceAndOnlyForDatabases() {
+    assertFails(WITH_ACCOUNT.replace("//db", "//me@db"), "source.username: is in the address too");
+    assertFails(
+        MINIMAL + "baseline:\n  address: ./out/old\n  username: me\n", "baseline: is a folder");
+    assertThat(load(MINIMAL + "baseline:\n  address: ./out/old\n", Map.of()).baselineFolder())
+        .isEqualTo(folder.resolve("out/old"));
+  }
+
+  @Test
+  void roleMappingsReadVariablesOnBothSides() {
+    assertThat(
+            load(
+                    MINIMAL + "role_mappings:\n  ${DB_HOST}: app_prod\n  b.c: ${DB_HOST}\n",
+                    Map.of("role_mappings.x.y", "z"))
+                .roleMappings())
+        .isEqualTo(Map.of("from-env", "app_prod", "b.c", "from-env", "x.y", "z"));
+    assertFails(MINIMAL + "role_mappings:\n  ${NOPE}: a\n", "'NOPE' is not set");
+    assertFails(MINIMAL + "role_mappings:\n  a: 1\n", "role_mappings.a");
   }
 
   @Test

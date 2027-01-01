@@ -15,7 +15,7 @@ output:
 select:
   schemas: [app]
 data:
-  tables: ['app.config_*']
+  tables: ["app.config_*"]
 include:
   views: true
   triggers: true
@@ -63,7 +63,7 @@ On Windows, in PowerShell:
     docker build -f packaging/Dockerfile --build-arg VERSION=0.1.0 -t pgscrape:0.1.0 .
     function pgscrape { docker run --rm -it -v "${PWD}:/work" pgscrape:0.1.0 @args }
 
-The container sees only the current folder. See *In a container* in [MANUAL.md](MANUAL.md#in-a-container)
+The container sees only the current folder. See _In a container_ in [MANUAL.md](MANUAL.md#in-a-container)
 for passwords, and for databases on your own machine.
 
 ## First steps
@@ -89,14 +89,14 @@ before you commit it.
 
 ## Commands
 
-| Command | What it does |
-| --- | --- |
-| `init` | Writes a starter input file with every option explained |
-| `inspect` | Shows what is related to the selected tables |
-| `export` | Writes SQL files for a new database |
-| `diff` | Writes SQL files that align the baseline |
-| `apply` | Runs the output folder against the target, after asking |
-| `verify` | Checks that the target matches the source |
+| Command   | What it does                                            |
+| --------- | ------------------------------------------------------- |
+| `init`    | Writes a starter input file with every option explained |
+| `inspect` | Shows what is related to the selected tables            |
+| `export`  | Writes SQL files for a new database                     |
+| `diff`    | Writes SQL files that align the baseline                |
+| `apply`   | Runs the output folder against the target, after asking |
+| `verify`  | Checks that the target matches the source               |
 
 ## Status
 

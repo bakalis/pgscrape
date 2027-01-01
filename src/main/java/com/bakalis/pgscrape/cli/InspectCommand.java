@@ -23,7 +23,7 @@ final class InspectCommand implements Callable<Integer> {
 
   @Override
   public Integer call() {
-    var config = job.config(parent.environment);
+    var config = job.config(parent);
     var login = job.sourceLogin(config, job.logins(parent.environment));
     Inspection inspection;
     try (var snapshot = Snapshot.open(login)) {

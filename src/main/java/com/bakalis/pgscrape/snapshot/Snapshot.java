@@ -1,5 +1,6 @@
 package com.bakalis.pgscrape.snapshot;
 
+import com.bakalis.pgscrape.Json;
 import com.bakalis.pgscrape.PgscrapeException;
 import com.bakalis.pgscrape.config.Address;
 import java.io.IOException;
@@ -9,8 +10,11 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Properties;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** One read-only transaction on a database. pg_dump can join it through its id. */
 public final class Snapshot implements AutoCloseable {
@@ -18,13 +22,19 @@ public final class Snapshot implements AutoCloseable {
   private static final int OLDEST = 15;
   private static final int NEWEST = 19;
 
+  /** In queries, {@code pgscrape_role(oid)} is the name of a role, or its other name. */
+  private static final Pattern ROLE = Pattern.compile("pgscrape_role\\(([\\w.]+)\\)");
+
   private final Login login;
   private final Connection connection;
   private final int majorVersion;
+  private final Map<String, String> roles;
   private final String id;
 
-  private Snapshot(Login login, Connection connection) throws SQLException {
+  private Snapshot(Login login, Connection connection, Map<String, String> roles)
+      throws SQLException {
     this.login = login;
+    this.roles = roles;
     this.connection = connection;
     this.majorVersion = connection.getMetaData().getDatabaseMajorVersion();
     if (majorVersion < OLDEST || majorVersion > NEWEST) {
@@ -62,6 +72,13 @@ public final class Snapshot implements AutoCloseable {
   }
 
   public static Snapshot open(Login login) {
+    return open(login, Map.of());
+  }
+
+  /**
+   * @param roles other names for some roles; see {@link #ROLE}
+   */
+  public static Snapshot open(Login login, Map<String, String> roles) {
     Address address = login.address();
     var properties = new Properties();
     properties.setProperty("user", login.username());
@@ -81,7 +98,7 @@ public final class Snapshot implements AutoCloseable {
       throw new PgscrapeException("Cannot connect as " + login + ": " + e.getMessage(), 1, e);
     }
     try {
-      return new Snapshot(login, connection);
+      return new Snapshot(login, connection, roles);
     } catch (SQLException e) {
       close(connection);
       throw new PgscrapeException("Cannot read " + address + ": " + e.getMessage(), 1, e);
@@ -155,11 +172,26 @@ public final class Snapshot implements AutoCloseable {
     }
   }
 
+  /** The query for SQL that runs without pgscrape. */
+  public static String plain(String sql) {
+    return ROLE.matcher(sql).replaceAll("pg_get_userbyid($1)");
+  }
+
   /** In portions, so that the driver does not hold a whole table twice. */
-  private static ResultSet execute(java.sql.Statement statement, String sql, int portion)
+  private ResultSet execute(java.sql.Statement statement, String sql, int portion)
       throws SQLException {
     statement.setFetchSize(portion);
-    return statement.executeQuery(sql);
+    return statement.executeQuery(
+        ROLE.matcher(sql).replaceAll(match -> Matcher.quoteReplacement(role(match.group(1)))));
+  }
+
+  /** A name and not text, which would be sorted in another way. */
+  private String role(String oid) {
+    String name = "pg_get_userbyid(" + oid + ")";
+    return roles.isEmpty()
+        ? name
+        : "coalesce(%s::jsonb ->> %s::text, %s)::name"
+            .formatted(SqlText.literal(Json.PRETTY.writeValueAsString(roles)), name, name);
   }
 
   public String queryOne(String sql) {

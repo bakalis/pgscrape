@@ -4,6 +4,7 @@ import com.bakalis.pgscrape.catalog.ObjectId;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -127,6 +128,21 @@ public record ArchiveEntry(
   /** User mappings have no ID in the list. The owner follows the name. */
   public boolean isUserMapping(String name) {
     return isUserMapping() && (rest + " ").startsWith("- USER MAPPING " + name + " ");
+  }
+
+  /** With the other name of its role, as the catalogs are read. */
+  ArchiveEntry withRoles(Map<String, String> roles) {
+    if (isUserMapping()) {
+      for (var role : roles.entrySet()) {
+        String start = "- USER MAPPING " + role.getKey() + " SERVER ";
+        if (rest.startsWith(start)) {
+          String renamed =
+              "- USER MAPPING " + role.getValue() + " SERVER " + rest.substring(start.length());
+          return new ArchiveEntry(dumpId, object, type, known, renamed, dependsOn, line);
+        }
+      }
+    }
+    return this;
   }
 
   /** Reads the output of pg_restore --list --verbose. */

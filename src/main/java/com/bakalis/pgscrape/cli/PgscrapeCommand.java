@@ -29,7 +29,8 @@ import picocli.CommandLine.Spec;
 public final class PgscrapeCommand implements Runnable {
   @Spec CommandSpec spec;
 
-  final Environment environment;
+  /** With the variables of a .env file, once the input file is known. */
+  Environment environment;
 
   private PgscrapeCommand(Environment environment) {
     this.environment = environment;

@@ -37,6 +37,10 @@ public final class ConfigLoader {
           "/data/tables",
           "/data/exclude_tables",
           "/diff/allow_destructive");
+  private static final List<String> CONNECTIONS =
+      List.of("source", "baseline", "target", "scratch");
+  private static final Pattern LOGIN =
+      Pattern.compile("/(source|baseline|target|scratch)/(username|password)");
   private static final Set<String> NOT_KINDS =
       Set.of("all", "secrets", "outside_foreign_keys", "expand_views");
 
@@ -78,9 +82,10 @@ public final class ConfigLoader {
     } catch (IOException e) {
       throw new PgscrapeException("Cannot read " + file + ": " + e, 2, e);
     }
-    var checks = new Checks(file, yaml, overrides, problems);
+    var checks = new Checks(file, yaml, overrides, problems, new TreeMap<>());
     overrides.forEach((name, value) -> override(root, name, value));
     fillVariables(root, "", checks);
+    fillRoleNames(root, checks);
     checks.stop();
     for (var error : schema().validate(root)) {
       String at = error.getInstanceLocation().toString();
@@ -98,7 +103,11 @@ public final class ConfigLoader {
 
   /** Collects problems, so that one run shows all of them. */
   private record Checks(
-      Path file, YamlSource yaml, Map<String, String> overrides, List<String> problems) {
+      Path file,
+      YamlSource yaml,
+      Map<String, String> overrides,
+      List<String> problems,
+      Map<String, List<String>> unset) {
     void add(String pointer, String message) {
       String name = pointer.isEmpty() ? "" : describe(pointer) + ": ";
       boolean fromSwitch =
@@ -140,6 +149,9 @@ public final class ConfigLoader {
       String table = String.join(".", path.subList(1, path.size() - 1));
       path = List.of("tables", table, path.getLast());
     }
+    if (path.getFirst().equals("role_mappings") && path.size() > 2) {
+      path = List.of(path.getFirst(), String.join(".", path.subList(1, path.size())));
+    }
     JsonNode parsed;
     try {
       parsed = new YamlSource(value).root();
@@ -149,8 +161,22 @@ public final class ConfigLoader {
     if (LISTS.contains("/" + String.join("/", path)) && !parsed.isArray()) {
       parsed = JsonNodeFactory.instance.arrayNode().add(parsed);
     }
+    boolean connection = CONNECTIONS.contains(path.getFirst());
+    if (connection && (path.getLast().equals("password") || parsed.has("password"))) {
+      throw new PgscrapeException(
+          "--set "
+              + path.getFirst()
+              + ": a password in a command can be seen by others. Put it in the input file, or in"
+              + " an environment variable.",
+          2,
+          null);
+    }
     ObjectNode at = root;
     for (String key : path.subList(0, path.size() - 1)) {
+      if (connection && at.path(key).isString()) {
+        at.set(
+            key, JsonNodeFactory.instance.objectNode().put("address", at.get(key).stringValue()));
+      }
       if (key.equals("include") && at.path(key).isString()) {
         at.set(key, JsonNodeFactory.instance.objectNode().put("all", true));
       }
@@ -184,11 +210,32 @@ public final class ConfigLoader {
     }
   }
 
+  /** Here the names are values as well. */
+  private void fillRoleNames(ObjectNode root, Checks checks) {
+    if (root.get("role_mappings") instanceof ObjectNode mappings) {
+      var filled = JsonNodeFactory.instance.objectNode();
+      for (String role : mappings.propertyNames()) {
+        String at = "/role_mappings/" + YamlSource.escape(role);
+        String name = fill(role, at, checks);
+        if (filled.has(name)) {
+          checks.add(at, "the role '" + name + "' is given twice");
+        }
+        filled.set(name, mappings.get(role));
+      }
+      root.set("role_mappings", filled);
+    }
+  }
+
   private String fill(String text, String pointer, Checks checks) {
     return VARIABLE
         .matcher(text)
         .replaceAll(match -> {
           String value = environment.get(match.group(1));
+          if (value == null && LOGIN.matcher(pointer).matches()) {
+            // Not every command connects to every database, and somebody may be there to ask.
+            checks.unset().computeIfAbsent(pointer, key -> new ArrayList<>()).add(match.group(1));
+            return "";
+          }
           if (value == null) {
             checks.add(pointer, "the environment variable '" + match.group(1) + "' is not set");
             return "";
@@ -201,13 +248,27 @@ public final class ConfigLoader {
     Address source = address(root, "source", checks);
     Address target = address(root, "target", checks);
     Address scratch = address(root, "scratch", checks);
-    String baseline = root.path("baseline").asString("");
+    String baseline = addressOf(root.path("baseline")).asString("");
     boolean live = baseline.contains("://");
     Address baselineAddress = live ? address(root, "baseline", checks) : null;
     Path baselineFolder =
         live || baseline.isEmpty()
             ? null
             : file.toAbsolutePath().resolveSibling(baseline).normalize();
+    var accounts = new TreeMap<String, Account>();
+    var addresses = new TreeMap<String, Address>();
+    addresses.put("source", source);
+    addresses.put("baseline", baselineAddress);
+    addresses.put("target", target);
+    addresses.put("scratch", scratch);
+    addresses.forEach((name, address) -> {
+      if (root.path(name).isObject()) {
+        accounts.put(name, account(root.path(name), name, address, checks));
+      }
+    });
+    if (baselineFolder != null && root.path("baseline").size() > 1) {
+      checks.add("/baseline", "is a folder, so it has no username or password");
+    }
     JsonNode select = root.path("select");
     if (list(select, "schemas").isEmpty() && list(select, "tables").isEmpty()) {
       checks.add("/select", "name at least one schema or table");
@@ -252,6 +313,10 @@ public final class ConfigLoader {
       }
       renames.add(new JobConfig.Rename(table, rename.path("column").asString(null), to));
     }
+    var roleMappings = new TreeMap<String, String>();
+    for (var mapping : root.path("role_mappings").properties()) {
+      roleMappings.put(mapping.getKey(), mapping.getValue().stringValue());
+    }
     boolean copyFormat = root.path("output").path("format").asString("insert").equals("copy");
     boolean singleFile = root.path("output").path("single_file").asBoolean(false);
     if (copyFormat && singleFile) {
@@ -289,6 +354,7 @@ public final class ConfigLoader {
         baselineFolder,
         target,
         scratch,
+        accounts,
         new JobConfig.Output(folder, singleFile, copyFormat),
         new JobConfig.Select(
             list(select, "schemas"),
@@ -311,6 +377,7 @@ public final class ConfigLoader {
             Set.copyOf(list(diff, "allow_destructive"))),
         Map.copyOf(tableSettings),
         renames,
+        roleMappings,
         withoutConnections(root, include));
   }
 
@@ -320,12 +387,31 @@ public final class ConfigLoader {
     }
   }
 
+  private static JsonNode addressOf(JsonNode connection) {
+    return connection.isObject() ? connection.path("address") : connection;
+  }
+
+  private static Account account(JsonNode node, String name, Address address, Checks checks) {
+    // An empty variable is what many CI systems give for a secret that does not exist.
+    String username = node.path("username").asString("");
+    String password = node.path("password").asString("");
+    if (!username.isBlank() && address != null && address.username() != null) {
+      checks.add("/" + name + "/username", "is in the address too; give it once");
+    }
+    var unset = new ArrayList<String>();
+    for (String setting : List.of("username", "password")) {
+      unset.addAll(checks.unset().getOrDefault("/" + name + "/" + setting, List.of()));
+    }
+    return new Account(
+        username.isBlank() ? null : username, password.isEmpty() ? null : password, unset);
+  }
+
   private static Address address(ObjectNode root, String name, Checks checks) {
     if (!root.has(name)) {
       return null;
     }
     try {
-      return Address.parse(root.get(name).stringValue());
+      return Address.parse(addressOf(root.get(name)).stringValue());
     } catch (IllegalArgumentException e) {
       checks.add("/" + name, e.getMessage());
       return null;
@@ -353,7 +439,8 @@ public final class ConfigLoader {
   private static Map<String, Object> withoutConnections(
       ObjectNode root, JobConfig.Include include) {
     var copy = root.deepCopy();
-    copy.remove(List.of("source", "baseline", "target", "scratch", "output"));
+    copy.remove(CONNECTIONS);
+    copy.remove("output");
     @SuppressWarnings("unchecked")
     var settings = new TreeMap<String, Object>(JsonMapper.shared().convertValue(copy, Map.class));
     settings.put("include", include);

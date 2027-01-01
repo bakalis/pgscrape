@@ -48,7 +48,7 @@ final class ExportCommand implements Callable<Integer> {
 
   @Override
   public Integer call() {
-    var config = job.config(parent.environment);
+    var config = job.config(parent);
     var folder = new OutputFolder(config.output().folder(), force);
     if (!dryRun) {
       folder.check();

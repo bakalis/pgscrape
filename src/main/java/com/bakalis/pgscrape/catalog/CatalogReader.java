@@ -74,7 +74,7 @@ public final class CatalogReader {
           CASE p.polcmd WHEN 'r' THEN 'select' WHEN 'a' THEN 'insert' WHEN 'w' THEN 'update'
               WHEN 'd' THEN 'delete' ELSE 'all commands' END
             || ' for ' || CASE WHEN p.polroles = '{0}' THEN 'everyone' ELSE
-              (SELECT string_agg(r.rolname, ', ' ORDER BY r.rolname) FROM pg_roles r
+              (SELECT string_agg(pgscrape_role(r.oid), ', ' ORDER BY pgscrape_role(r.oid)) FROM pg_roles r
                 WHERE r.oid = ANY (p.polroles)) END
             || coalesce(' using ' || pg_get_expr(p.polqual, p.polrelid), '')
             || coalesce(' check ' || pg_get_expr(p.polwithcheck, p.polrelid), ''), false
@@ -174,7 +174,7 @@ public final class CatalogReader {
           '', false FROM pg_foreign_server
       UNION ALL
       SELECT 'pg_user_mapping'::regclass::oid, umid, 'USER_MAPPING', NULL,
-          CASE WHEN umuser = 0 THEN 'public' ELSE usename END || ' SERVER ' || srvname, NULL, NULL,
+          CASE WHEN umuser = 0 THEN 'public' ELSE pgscrape_role(umuser) END || ' SERVER ' || srvname, NULL, NULL,
           '', false FROM pg_user_mappings
       UNION ALL
       SELECT 'pg_publication'::regclass::oid, oid, 'PUBLICATION', NULL, pubname, NULL, NULL,
@@ -190,7 +190,7 @@ public final class CatalogReader {
           evtevent, false FROM pg_event_trigger
       UNION ALL
       SELECT 'pg_default_acl'::regclass::oid, a.oid, 'DEFAULT_PRIVILEGES', n.nspname,
-          'of ' || pg_get_userbyid(a.defaclrole) || ' for ' || CASE a.defaclobjtype
+          'of ' || pgscrape_role(a.defaclrole) || ' for ' || CASE a.defaclobjtype
             WHEN 'r' THEN 'tables' WHEN 'S' THEN 'sequences' WHEN 'f' THEN 'functions'
             WHEN 'T' THEN 'types' WHEN 'n' THEN 'schemas' ELSE 'other objects' END,
           NULL, NULL, '', false

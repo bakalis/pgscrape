@@ -61,7 +61,7 @@ final class DiffCommand implements Callable<Integer> {
 
   @Override
   public Integer call() {
-    var config = job.config(parent.environment);
+    var config = job.config(parent);
     if (config.baseline() == null && config.baselineFolder() == null) {
       throw new PgscrapeException(
           "diff needs a baseline: a database address or the folder of an earlier run", 2, null);
@@ -74,8 +74,7 @@ final class DiffCommand implements Callable<Integer> {
         config.baselineFolder() == null ? null : StateReader.read(config.baselineFolder(), config);
     var logins = job.logins(parent.environment);
     Login source = job.sourceLogin(config, logins);
-    Login baseline =
-        state != null ? null : job.login("baseline", config.baseline(), baselineUsername, logins);
+    Login baseline = state != null ? null : job.login("baseline", config, baselineUsername, logins);
     var scratch = job.scratchLogin(config, logins);
     // Until the files are written, which can come from temporary ones.
     try (var temporary = folder.temporary()) {

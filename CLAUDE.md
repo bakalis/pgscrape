@@ -26,7 +26,8 @@ a package.
   `TODO(MISSING-xx)` comment.
 - Only `apply` writes to a database, apart from temporary databases on `scratch`. The source is
   read-only, always.
-- Passwords never reach a command line, log, report, manifest or state folder.
+- Passwords never reach a command line, log, report, manifest or state folder. The input file may hold them.
+- A query that reads the name of a role uses `pgscrape_role(oid)`, so that `role_mappings` works; `Snapshot.plain` turns it into normal SQL for files.
 - Never skip an object silently: copy it or name it in the report.
 - A new kind of object needs a place in `Kind`, `CatalogReader`, `ArchiveEntry` and
   `src/test/resources/every-kind.sql`.

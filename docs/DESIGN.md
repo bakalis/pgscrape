@@ -30,7 +30,7 @@ On 30 December 2026, all milestones are built, as version 0.1.0. `diff` writes S
 | 5 | Schema diff for views, functions, triggers, policies, partitions, domains, grants, comments, owners, settings and all other kinds | The same; security labels, which no test covers |
 | 6 | JAR and container image for ARM and Intel, a scripted smoke test, install and release instructions | Where to publish; a run on a real Windows machine |
 
-- **Tests:** 73 unit tests, and 90 integration tests on each of PostgreSQL 15 to 19. In one of them, a database with an object of almost every kind is exported and loaded, and `pg_dump` then writes the same structure for both. Another exports while three sessions write, and checks that the copy has no half-finished change. A third makes 40 random pairs of rows in tables that refer to each other, and brings each pair into line. For milestones 4 and 5, pairs of databases have every kind of difference at once, in both directions; after `apply`, `pg_dump` writes the same structure for both. `RandomDiffIT` does the same with 15 random pairs of schemas with rows. More of them run with `-Dpg.seeds=1-200`.
+- **Tests:** 87 unit tests, and 92 integration tests on each of PostgreSQL 15 to 19. In one of them, a database with an object of almost every kind is exported and loaded, and `pg_dump` then writes the same structure for both. Another exports while three sessions write, and checks that the copy has no half-finished change. A third makes 40 random pairs of rows in tables that refer to each other, and brings each pair into line. For milestones 4 and 5, pairs of databases have every kind of difference at once, in both directions; after `apply`, `pg_dump` writes the same structure for both. `RandomDiffIT` does the same with 15 random pairs of schemas with rows. More of them run with `-Dpg.seeds=1-200`.
 - **Next:** a run on real databases, and a decision on where to publish (MISSING-07).
 - **Biggest open risk:** the schema diff, which has many edge cases and has only seen test schemas. Run `pgscrape diff --dry-run` on your real ones.
 
@@ -98,7 +98,7 @@ Version 1 covers one-way copies and diffs between PostgreSQL databases, for the 
 | R12 | Refuse to copy data from a table above a row limit |
 | R13 | Read every option from one input file, and reject files with mistakes before connecting |
 | R14 | Cover every kind of PostgreSQL object, or name it in the report |
-| R15 | Take usernames in the command and passwords from a hidden prompt, and never store either password or prompt input |
+| R15 | Take usernames in the command and passwords from a hidden prompt, or both from the input file, and never store either password or prompt input |
 
 ### Not in version 1
 
@@ -205,7 +205,7 @@ Without a file name, the tool looks for `pgscrape.yaml` in the current folder. O
 
 ### Usernames and passwords
 
-The input file holds each database’s address. The username goes in the command, and the tool then asks for the password without showing what is typed:
+The input file holds each database’s address, and can hold the username and password. Otherwise the username goes in the command, and the tool then asks for the password without showing what is typed:
 
 ```text
 $ pgscrape diff config-copy.yaml --username alice --baseline-username bob
@@ -226,8 +226,8 @@ A specific switch overrides `--username`. If no username is given, the tool asks
 - **Only what is needed.** The tool asks once for each server and username the command uses. A diff against an earlier output folder asks only for the source.
 - **Before any work.** The input file is checked first, then passwords are requested and every connection is tested.
 - **Nothing on screen.** No characters or asterisks appear, so the password’s length stays private. This is also how `psql` behaves.
-- **No password switch.** A password in the command would show up in shell history and in the system’s list of running programs.
-- **Never saved.** Passwords stay in memory for the run. They are not written to logs, the report, the manifest or the state folder.
+- **No password switch,** and not with `--set` either. A password in the command would show up in shell history and in the system’s list of running programs.
+- **Never saved.** pgscrape keeps passwords in memory for the run. They are not written to logs, the report, the manifest or the state folder.
 - **One attempt.** A wrong password stops the run with code 1, to avoid locking the account.
 
 #### Scheduled jobs and CI
@@ -235,10 +235,11 @@ A specific switch overrides `--username`. If no username is given, the tool asks
 There is nobody to answer a prompt there, so the tool looks in these places, in order, before asking:
 
 1. `PGSCRAPE_SOURCE_PASSWORD`, `PGSCRAPE_BASELINE_PASSWORD`, `PGSCRAPE_TARGET_PASSWORD` or `PGSCRAPE_SCRATCH_PASSWORD`, set by the CI system’s secret store
-2. The standard PostgreSQL password file, `.pgpass`
-3. The prompt, if a person is at a terminal
+2. `password` in the input file, unless the command names another user
+3. The standard PostgreSQL password file, `.pgpass`
+4. The prompt, if a person is at a terminal
 
-If none of these gives a password, the run stops with code 2 instead of waiting. `--ask-password` skips the first two and always asks. In a container, the prompt needs an interactive session, such as `docker run -it`.
+If none of these gives a password, the run stops with code 2 instead of waiting. `--ask-password` skips the first three and always asks. In a container, the prompt needs an interactive session, such as `docker run -it`.
 
 ### A typical file
 
@@ -272,10 +273,13 @@ output:
 ```yaml
 version: 1
 
-# Database addresses, without passwords
+# Database addresses, each alone or with who connects
 source: postgresql://source-db:5432/app
 baseline: postgresql://target-db:5432/app   # diff only: an address or an earlier output folder
-target: postgresql://target-db:5432/app     # apply and verify only
+target:                                     # apply and verify only
+  address: postgresql://target-db:5432/app
+  username: ${TARGET_USER}
+  password: ${TARGET_PASSWORD}
 scratch: postgresql://scratch-db:5432/postgres   # only when source and baseline versions differ
 
 output:
@@ -347,11 +351,14 @@ tables:                       # settings for single tables
 
 renames:
   - { table: app.config_rules, column: descr, to: description }
+
+role_mappings:                # role on the source: its name on the target
+  app_test: app_prod
 ```
 
 ### Rules for the file
 
-- **Passwords stay out.** A password in a database address is an error. A username is allowed there, and the command overrides it. `${NAME}` reads an environment variable, for example when the address differs between environments; a missing one is an error.
+- **Passwords have a place of their own.** A connection is an address, or `address` with `username` and `password`. A password in the address itself is an error, because addresses are shown. The command overrides a username. `${NAME}` reads an environment variable, for example when the address differs between environments; a missing one is an error, except in `username` and `password`, which only matter once the database is used.
 - **Mistakes stop the run.** Unknown settings, wrong types and conflicting options return code 2 with the line number, before any connection is made.
 - **Paths are relative to the file**, so a job works from any folder.
 - **Editor help.** A published JSON Schema gives completion and checking in editors that support it.
@@ -798,7 +805,7 @@ If a diff needs a change that isn’t allowed, it writes only `report.md` and ex
 
 ### Credentials and data
 
-- Take passwords from the hidden prompt, the `PGSCRAPE_*_PASSWORD` variables or `.pgpass`, as described under Usernames and passwords. Pass them to child processes through the environment, never as arguments.
+- Take passwords from the hidden prompt, the `PGSCRAPE_*_PASSWORD` variables, the input file or `.pgpass`, as described under Usernames and passwords. Pass them to child processes through the environment, never as arguments.
 - Never write connection credentials to logs, reports or the manifest.
 - Configuration tables often hold API keys and passwords. The SQL files, `state/` and `report.md` all contain real values, so check them before committing to Git.
 - `redact_columns` in the configuration hides chosen columns in the report. They remain in the SQL and state files, because the copy needs them.
@@ -1076,6 +1083,9 @@ Where the code settles or departs from the text above.
 - **Both ways give the same files.** Tests compare them, and `-Dpg.large=true` runs all integration tests with every table treated as large.
 - **Measured** with 128 MB of memory and 3 million rows (312 MB) on each side: `export` 20 seconds, `diff` 29, `verify` 25, `apply` of a full export 10.
 - **Not streamed:** large objects.
+- **Logins in the input file** (2027-01-01, added on request): see *Usernames and passwords*. `manifest.json` leaves out everything under the four connections.
+- **`.env`** (2027-01-02, added on request): read from the folder of the input file, as all other paths are. Real variables win. It is not passed on to `pg_dump` or `psql`. Messages about it name the line, never the value.
+- **Role mappings** (2027-01-01, added on request): the other names are put in while the source is read. Queries write `pgscrape_role(oid)`, which `Snapshot` replaces, and `RoleRenamer` changes the SQL of `pg_dump` only where its grammar names a role. So everything after that, also the state folder, only knows the names of the target. The baseline is never mapped. A test makes the same diff and export with and without other names and compares the files.
 - **Published:** nowhere. MISSING-07 is not answered, so both are only built locally.
 
 Where each acceptance criterion is tested, in the order of the table above:

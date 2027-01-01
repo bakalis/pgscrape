@@ -2,8 +2,13 @@
 # Only version, source, output.folder and select are required.
 version: 1
 
-# Database addresses, without passwords. ${NAME} reads an environment variable.
+# Database addresses. ${NAME} reads an environment variable, here and in every other value. It can also be
+# in a file .env next to this one.
 source: postgresql://source-db:5432/app
+# source:                                          # or with who connects; the same for the others
+#   address: postgresql://source-db:5432/app
+#   username: ${SOURCE_USER}
+#   password: ${SOURCE_PASSWORD}                   # never commit a real password
 # baseline: ./out/v1                               # diff only: a database address or an earlier output folder
 # target: postgresql://target-db:5432/app          # apply and verify only
 # scratch: postgresql://scratch-db:5432/postgres   # only when source and baseline versions differ
@@ -77,6 +82,10 @@ diff:
 #     redact_columns: [api_secret]    # hidden in the report
 #   app.config_flags:
 #     key: [environment, name]        # used when there is no primary key
+
+# What roles of the source are called on the target, for owners, grants and policies:
+# role_mappings:
+#   app_test: app_prod
 
 # renames:
 #   - { table: app.config_rules, column: descr, to: description }

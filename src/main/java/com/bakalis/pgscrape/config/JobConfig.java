@@ -6,7 +6,12 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.UnaryOperator;
 
-/** One input file, checked and with every default filled in. */
+/**
+ * One input file, checked and with every default filled in.
+ *
+ * @param accounts who connects, by source, baseline, target and scratch
+ * @param roleMappings names of roles on the source, and what they are called on the target
+ */
 public record JobConfig(
     Path file,
     Address source,
@@ -14,6 +19,7 @@ public record JobConfig(
     Path baselineFolder,
     Address target,
     Address scratch,
+    Map<String, Account> accounts,
     Output output,
     Select select,
     Data data,
@@ -21,6 +27,7 @@ public record JobConfig(
     Diff diff,
     Map<String, TableSettings> tableSettings,
     List<Rename> renames,
+    Map<String, String> roleMappings,
     Map<String, Object> resolved) {
 
   public record Output(Path folder, boolean singleFile, boolean copyFormat) {}
@@ -59,6 +66,10 @@ public record JobConfig(
     }
   }
 
+  public Account account(String database) {
+    return accounts.getOrDefault(database, Account.NONE);
+  }
+
   /** What decides which objects and rows a state folder holds. Two states with others differ. */
   public Map<String, Object> scope() {
     var scope = new java.util.TreeMap<String, Object>();
@@ -90,6 +101,7 @@ public record JobConfig(
         baselineFolder,
         target,
         scratch,
+        accounts,
         output,
         select,
         data,
@@ -97,6 +109,7 @@ public record JobConfig(
         diff,
         settings,
         renames,
+        roleMappings,
         resolved);
   }
 
@@ -110,6 +123,7 @@ public record JobConfig(
         baselineFolder,
         target,
         scratch,
+        accounts,
         output,
         new Select(
             select.schemas(),
@@ -127,6 +141,7 @@ public record JobConfig(
         diff,
         tableSettings,
         renames,
+        roleMappings,
         resolved);
   }
 
@@ -139,6 +154,7 @@ public record JobConfig(
         baselineFolder,
         target,
         scratch,
+        accounts,
         output,
         new Select(List.of("*"), List.of(), List.of(), List.of(), true),
         new Data(List.of(), List.of(), data.maxRows(), data.noKey(), false),
@@ -146,6 +162,7 @@ public record JobConfig(
         diff,
         Map.of(),
         List.of(),
+        Map.of(),
         resolved);
   }
 

@@ -20,6 +20,7 @@ import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Function;
@@ -82,7 +83,7 @@ final class Scratch {
     var include =
         new JobConfig.Include(
             settings, false, config.include().outsideForeignKeys(), config.include().expandViews());
-    var exporter = new StructureExporter(tools, include);
+    var exporter = new StructureExporter(tools, include, Map.of());
     var sql = new StringBuilder(Blocks.session("0"));
     original
         .model

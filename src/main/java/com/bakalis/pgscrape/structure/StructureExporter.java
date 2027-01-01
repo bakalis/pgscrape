@@ -104,10 +104,15 @@ public final class StructureExporter {
 
   private final PgTools tools;
   private final JobConfig.Include include;
+  private final Map<String, String> roles;
 
-  public StructureExporter(PgTools tools, JobConfig.Include include) {
+  /**
+   * @param roles names of roles, and what to write instead
+   */
+  public StructureExporter(PgTools tools, JobConfig.Include include, Map<String, String> roles) {
     this.tools = tools;
     this.include = include;
+    this.roles = roles;
   }
 
   /**
@@ -141,7 +146,10 @@ public final class StructureExporter {
     boolean whole = selection.needsWholeDatabase() || schemas.isEmpty();
     var extensions = selection.objects(Kind.EXTENSION).stream().map(DbObject::name).toList();
     tools.dump(snapshot, whole ? List.of() : schemas, whole ? List.of() : extensions, archive);
-    var all = ArchiveEntry.parse(tools.list(archive));
+    var all =
+        ArchiveEntry.parse(tools.list(archive)).stream()
+            .map(entry -> entry.withRoles(roles))
+            .toList();
     var filtered = ArchiveFilter.filter(all, selection, include);
     checkComplete(selection, filtered, lenient);
     var eventTriggers = new HashSet<Integer>();
@@ -280,6 +288,7 @@ public final class StructureExporter {
       if (secret && sourceVersion < RUN_AS_OWNER_SINCE) {
         text = RUN_AS_OWNER.matcher(text).replaceAll("");
       }
+      text = RoleRenamer.rename(text, roles);
       sql.append(secret && !include.keepSecrets() ? SecretRedactor.redact(text).sql() : text);
       from = to;
     }

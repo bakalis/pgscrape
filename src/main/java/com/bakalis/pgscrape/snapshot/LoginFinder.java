@@ -2,6 +2,7 @@ package com.bakalis.pgscrape.snapshot;
 
 import com.bakalis.pgscrape.PgscrapeException;
 import com.bakalis.pgscrape.Platform;
+import com.bakalis.pgscrape.config.Account;
 import com.bakalis.pgscrape.config.Address;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -13,7 +14,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
-/** Finds the username and password for a database: environment, password file, then a prompt. */
+/** Finds who connects to a database: environment, input file, password file, then a prompt. */
 public final class LoginFinder {
   private final Map<String, String> environment;
   private final Terminal terminal;
@@ -26,23 +27,42 @@ public final class LoginFinder {
     this.alwaysAsk = alwaysAsk;
   }
 
-  /** {@code role} is source, baseline, target or scratch. */
-  public Login find(String role, Address address, String usernameFromCommand) {
-    String username = usernameFromCommand != null ? usernameFromCommand : address.username();
+  /**
+   * @param role source, baseline, target or scratch
+   * @param account what the input file says
+   */
+  public Login find(String role, Address address, Account account, String usernameFromCommand) {
+    String configured = account.username() != null ? account.username() : address.username();
+    String username = usernameFromCommand != null ? usernameFromCommand : configured;
+    String unset =
+        account.unset().isEmpty()
+            ? ""
+            : ". The input file names environment variables that are not set: "
+                + String.join(", ", account.unset());
     if (username == null) {
-      requireTerminal("No username for the " + role + ": give --username");
+      requireTerminal(
+          "No username for the "
+              + role
+              + ": give --username, or username in the input file"
+              + unset);
       username = terminal.readLine("Username at " + address + " (" + role + "): ");
       if (username == null || username.isBlank()) {
         throw new PgscrapeException("No username given", 2, null);
       }
     }
-    return new Login(address, username, password(role, address, username));
+    // The password in the file belongs to the username there.
+    String password = configured == null || configured.equals(username) ? account.password() : null;
+    return new Login(address, username, password(role, address, username, password, unset));
   }
 
-  private String password(String role, Address address, String username) {
+  private String password(
+      String role, Address address, String username, String configured, String unset) {
     String variable = "PGSCRAPE_" + role.toUpperCase(Locale.ROOT) + "_PASSWORD";
     if (!alwaysAsk) {
       String stored = environment.get(variable);
+      if (stored == null) {
+        stored = configured;
+      }
       if (stored == null) {
         stored = fromPasswordFile(address, username);
       }
@@ -53,7 +73,12 @@ public final class LoginFinder {
     requireTerminal(
         alwaysAsk
             ? "--ask-password needs a terminal"
-            : "No password for the " + role + ": set " + variable + " or use .pgpass");
+            : "No password for the "
+                + role
+                + ": set "
+                + variable
+                + ", password in the input file, or use .pgpass"
+                + unset);
     // Once for each server and username, also when a command uses two databases there.
     String login = username + "@" + address.host() + ":" + address.port();
     if (typedBefore.containsKey(login)) {

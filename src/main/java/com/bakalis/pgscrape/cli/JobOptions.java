@@ -3,6 +3,7 @@ package com.bakalis.pgscrape.cli;
 import com.bakalis.pgscrape.PgscrapeException;
 import com.bakalis.pgscrape.config.Address;
 import com.bakalis.pgscrape.config.ConfigLoader;
+import com.bakalis.pgscrape.config.DotEnv;
 import com.bakalis.pgscrape.config.JobConfig;
 import com.bakalis.pgscrape.snapshot.Login;
 import com.bakalis.pgscrape.snapshot.LoginFinder;
@@ -43,7 +44,13 @@ class JobOptions {
       description = "Who connects to the scratch server, if different")
   String scratchUsername;
 
-  JobConfig config(Environment environment) {
+  /** From here on, the variables of .env count as well. */
+  JobConfig config(PgscrapeCommand command) {
+    var given = command.environment;
+    var environment =
+        new Environment(
+            DotEnv.with(given.variables(), input.path), given.terminal(), given.processes());
+    command.environment = environment;
     return new ConfigLoader(environment.variables()).load(input.path, overrides);
   }
 
@@ -53,7 +60,7 @@ class JobOptions {
   }
 
   Login sourceLogin(JobConfig config, LoginFinder logins) {
-    return login("source", config.source(), sourceUsername, logins);
+    return login("source", config, sourceUsername, logins);
   }
 
   /** Null if there is none. It is only needed where two versions of PostgreSQL meet. */
@@ -66,15 +73,24 @@ class JobOptions {
         throw new PgscrapeException(
             "scratch: is the server of the source, on which nothing is created", 2, null);
       }
-      return login("scratch", config.scratch(), scratchUsername, logins);
+      return login("scratch", config, scratchUsername, logins);
     };
   }
 
   /**
+   * @param database source, baseline, target or scratch
    * @param special the username for this database only, or null
    */
-  Login login(String role, Address address, String special, LoginFinder logins) {
-    return logins.find(role, address, special != null ? special : username);
+  Login login(String database, JobConfig config, String special, LoginFinder logins) {
+    Address address =
+        switch (database) {
+          case "source" -> config.source();
+          case "baseline" -> config.baseline();
+          case "target" -> config.target();
+          default -> config.scratch();
+        };
+    return logins.find(
+        database, address, config.account(database), special != null ? special : username);
   }
 
   /** The source is only ever read, also if the input file has a mistake. */

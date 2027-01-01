@@ -29,7 +29,7 @@ public record Address(
     String user = uri.getUserInfo();
     if (user != null && user.contains(":")) {
       throw new IllegalArgumentException(
-          "contains a password; leave it out, pgscrape asks for it when it runs");
+          "contains a password; leave it out, or use the setting password");
     }
     if (uri.getHost() == null || uri.getPath() == null || uri.getPath().length() < 2) {
       throw new IllegalArgumentException("must name a host and a database");
@@ -40,7 +40,7 @@ public record Address(
         String[] parts = pair.split("=", 2);
         if (parts[0].toLowerCase().contains("password")) {
           throw new IllegalArgumentException(
-              "contains a password; leave it out, pgscrape asks for it when it runs");
+              "contains a password; leave it out, or use the setting password");
         }
         if (!PARAMETERS.contains(parts[0]) || parts.length < 2) {
           throw new IllegalArgumentException(

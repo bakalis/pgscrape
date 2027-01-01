@@ -8,23 +8,123 @@
       "const": 1
     },
     "source": {
-      "type": "string",
-      "minLength": 1,
+      "if": {
+        "type": "string"
+      },
+      "then": {
+        "minLength": 1
+      },
+      "else": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "type": "string",
+            "minLength": 1
+          },
+          "username": {
+            "type": "string",
+            "description": "The command overrides it"
+          },
+          "password": {
+            "type": "string",
+            "description": "Better from a variable: ${NAME}"
+          }
+        },
+        "required": [
+          "address"
+        ]
+      },
       "description": "Database address without a password: postgresql://host:5432/database"
     },
     "baseline": {
-      "type": "string",
-      "minLength": 1,
+      "if": {
+        "type": "string"
+      },
+      "then": {
+        "minLength": 1
+      },
+      "else": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "type": "string",
+            "minLength": 1
+          },
+          "username": {
+            "type": "string",
+            "description": "The command overrides it"
+          },
+          "password": {
+            "type": "string",
+            "description": "Better from a variable: ${NAME}"
+          }
+        },
+        "required": [
+          "address"
+        ]
+      },
       "description": "diff only: a database address or an earlier output folder"
     },
     "target": {
-      "type": "string",
-      "minLength": 1,
+      "if": {
+        "type": "string"
+      },
+      "then": {
+        "minLength": 1
+      },
+      "else": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "type": "string",
+            "minLength": 1
+          },
+          "username": {
+            "type": "string",
+            "description": "The command overrides it"
+          },
+          "password": {
+            "type": "string",
+            "description": "Better from a variable: ${NAME}"
+          }
+        },
+        "required": [
+          "address"
+        ]
+      },
       "description": "apply and verify only"
     },
     "scratch": {
-      "type": "string",
-      "minLength": 1,
+      "if": {
+        "type": "string"
+      },
+      "then": {
+        "minLength": 1
+      },
+      "else": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "type": "string",
+            "minLength": 1
+          },
+          "username": {
+            "type": "string",
+            "description": "The command overrides it"
+          },
+          "password": {
+            "type": "string",
+            "description": "Better from a variable: ${NAME}"
+          }
+        },
+        "required": [
+          "address"
+        ]
+      },
       "description": "Only when the source and baseline versions differ"
     },
     "output": {
@@ -341,6 +441,14 @@
           "to"
         ]
       }
+    },
+    "role_mappings": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "Names of roles on the source, and what they are called on the target"
     }
   },
   "required": [

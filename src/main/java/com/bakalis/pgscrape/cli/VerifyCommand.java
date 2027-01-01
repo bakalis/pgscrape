@@ -35,11 +35,11 @@ final class VerifyCommand implements Callable<Integer> {
 
   @Override
   public Integer call() {
-    var config = job.config(parent.environment);
+    var config = job.config(parent);
     job.checkTarget(config, "verify");
     var logins = job.logins(parent.environment);
     var source = job.sourceLogin(config, logins);
-    var target = job.login("target", config.target(), targetUsername, logins);
+    var target = job.login("target", config, targetUsername, logins);
     var scratch = job.scratchLogin(config, logins);
     Verified result;
     try (var temporary = new OutputFolder(config.output().folder(), false).temporary()) {

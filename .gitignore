@@ -3,6 +3,7 @@ target/
 
 # Output of runs: SQL files, state/ and report.md contain real configuration values
 out/
+examples/
 
 # Stored passwords; never commit
 .env

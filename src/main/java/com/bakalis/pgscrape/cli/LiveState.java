@@ -26,7 +26,9 @@ import com.bakalis.pgscrape.structure.StructureExporter.Structure;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -51,6 +53,10 @@ final class LiveState implements AutoCloseable {
   final Relations relations;
   final RowReader rows;
   private final Login login;
+
+  /** Only for the source: the baseline has the other names already. */
+  private final Map<String, String> roleMappings;
+
   private final Set<ObjectKey> keys = new HashSet<>();
   private final String before;
   private List<RowReader.Large> above = List.of();
@@ -76,7 +82,7 @@ final class LiveState implements AutoCloseable {
       LargeTables large,
       boolean baseline,
       LiveState source) {
-    var snapshot = Snapshot.open(login);
+    var snapshot = Snapshot.open(login, baseline ? Map.of() : config.roleMappings());
     try {
       return new LiveState(snapshot, login, config, environment, large, baseline, source);
     } catch (RuntimeException e) {
@@ -95,6 +101,8 @@ final class LiveState implements AutoCloseable {
       LiveState source) {
     this.snapshot = snapshot;
     this.login = login;
+    this.roleMappings = baseline ? Map.of() : config.roleMappings();
+    checkRoles();
     var tools = new PgTools(environment.processes(), environment.variables());
     pgDump = config.select().structure() ? tools.checkVersion(snapshot.majorVersion()) : 0;
     var catalog = CatalogReader.read(snapshot);
@@ -118,7 +126,7 @@ final class LiveState implements AutoCloseable {
       large.check(login, above);
     }
     before = CatalogReader.fingerprint(snapshot, selection.kept());
-    exporter = new StructureExporter(tools, config.include());
+    exporter = new StructureExporter(tools, config.include(), roleMappings);
     structure =
         config.select().structure()
             ? exporter.export(snapshot, selection, baseline)
@@ -158,6 +166,18 @@ final class LiveState implements AutoCloseable {
     return Set.copyOf(snapshot.query("SELECT rolname FROM pg_roles", row -> row.getString(1)));
   }
 
+  /** A misspelled name would leave the real one as it is. */
+  private void checkRoles() {
+    var unknown = new TreeSet<>(roleMappings.keySet());
+    if (!unknown.isEmpty()) {
+      unknown.removeAll(roles());
+    }
+    if (!unknown.isEmpty()) {
+      throw new PgscrapeException(
+          "role_mappings: not a role on the source: " + String.join(", ", unknown), 2, null);
+    }
+  }
+
   List<Extras.Role> roles(JobConfig config, Set<String> names) {
     return config.include().isOn("roles") && !names.isEmpty()
         ? Extras.read(snapshot, selection, config.include()).roles().stream()
@@ -195,7 +215,7 @@ final class LiveState implements AutoCloseable {
    * the functions that write definitions look at the snapshot for everything. Ask after reading.
    */
   boolean hasChanged() {
-    try (var later = Snapshot.open(login)) {
+    try (var later = Snapshot.open(login, roleMappings)) {
       return !CatalogReader.fingerprint(later, selection.kept()).equals(before);
     }
   }

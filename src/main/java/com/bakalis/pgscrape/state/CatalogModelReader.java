@@ -212,7 +212,7 @@ public final class CatalogModelReader {
               Kind.POLICY,
               """
               SELECT oid::bigint, concat_ws(' ', CASE WHEN polpermissive THEN 'permissive' ELSE 'restrictive' END,
-                  polcmd::text, ARRAY(SELECT CASE WHEN r = 0 THEN 'public' ELSE pg_get_userbyid(r)::text END COLLATE "C"
+                  polcmd::text, ARRAY(SELECT CASE WHEN r = 0 THEN 'public' ELSE pgscrape_role(r)::text END COLLATE "C"
                     FROM unnest(polroles) r ORDER BY 1)::text,
                   'using ' || pg_get_expr(polqual, polrelid),
                   'check ' || pg_get_expr(polwithcheck, polrelid)) FROM pg_policy\
@@ -447,7 +447,8 @@ public final class CatalogModelReader {
       if (values.isEmpty() || !CATALOGS.containsKey(kind)) {
         continue;
       }
-      String sql = DEFINITIONS.get(kind);
+      // This runs on the target, where roles have their own names.
+      String sql = Snapshot.plain(DEFINITIONS.get(kind));
       queries.add(
           """
           SELECT v.a AS name FROM (VALUES

@@ -45,7 +45,7 @@ final class ApplyCommand implements Callable<Integer> {
 
   @Override
   public Integer call() {
-    var config = job.config(parent.environment);
+    var config = job.config(parent);
     job.checkTarget(config, "apply");
     if (!dryRun && !yes && !parent.environment.terminal().isInteractive()) {
       throw new PgscrapeException("Nobody is there to confirm: give --yes", 2, null);
@@ -57,8 +57,7 @@ final class ApplyCommand implements Callable<Integer> {
     }
     OutputFolder.checkFiles(folder, manifest, name -> true);
     checkNothingAdded(folder, manifest);
-    var login =
-        job.login("target", config.target(), targetUsername, job.logins(parent.environment));
+    var login = job.login("target", config, targetUsername, job.logins(parent.environment));
     var out = spec.commandLine().getOut();
     String command = manifest.path("command").stringValue();
     out.println("Target: " + login);

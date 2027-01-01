@@ -7,6 +7,8 @@ For building and a first run, see [README.md](README.md).
 - [Commands](#commands)
 - [The input file](#the-input-file)
 - [Usernames and passwords](#usernames-and-passwords)
+- [Variables in a .env file](#variables-in-a-env-file)
+- [Roles with other names](#roles-with-other-names)
 - [In a container](#in-a-container)
 - [Related objects](#related-objects)
 - [Rows](#rows)
@@ -95,18 +97,21 @@ creates temporary databases on the `scratch` server.
 ## The input file
 
 Unknown settings, wrong types and conflicting options are errors, reported with their line before any
-connection is made. Paths are relative to the file. `${NAME}` reads an environment variable. Quote
-patterns that start with `*`.
+connection is made. Paths are relative to the file. `${NAME}` reads an environment variable, in any value and in
+the names under `role_mappings`. Quote patterns that start with `*`.
 
 ### All options
 
 ```yaml
 version: 1
 
-# Database addresses, without passwords
+# Database addresses, each alone or with who connects
 source: postgresql://source-db:5432/app
 baseline: postgresql://target-db:5432/app   # diff only: an address or an earlier output folder
-target: postgresql://target-db:5432/app     # apply and verify only
+target:                                     # apply and verify only
+  address: postgresql://target-db:5432/app
+  username: ${TARGET_USER}
+  password: ${TARGET_PASSWORD}
 scratch: postgresql://scratch-db:5432/postgres   # only when source and baseline versions differ
 
 output:
@@ -178,11 +183,15 @@ tables:                       # settings for single tables
 
 renames:
   - { table: app.config_rules, column: descr, to: description }
+
+role_mappings:                # role on the source: its name on the target
+  app_test: app_prod
 ```
 
 ## Usernames and passwords
 
-The username goes in the command. pgscrape then asks for the password, without showing what you type.
+The username goes in the command or in the input file. pgscrape then asks for the password, without showing what
+you type.
 
 | Switch | Sets the username for |
 | --- | --- |
@@ -192,15 +201,71 @@ The username goes in the command. pgscrape then asks for the password, without s
 | `--target-username` | The target only |
 | `--scratch-username` | The scratch server only |
 
-Without a terminal, for example in CI, it looks in these places, in this order:
+Or write both in the input file, where `source`, `baseline`, `target` and `scratch` can each have them:
+
+```yaml
+source:
+  address: postgresql://source-db:5432/app
+  username: ${SOURCE_USER}        # or the name itself
+  password: ${SOURCE_PASSWORD}
+```
+
+- **A switch wins** over the username in the file. If it names somebody else, the password in the file is not used.
+- **A variable that is not set,** or is empty, counts as not given: pgscrape looks further and then asks. So you only
+  need those of the databases that a command uses.
+- **A password can also be written as it is,** in quotes: `password: '...'`. Then everybody who can read the file has
+  it: do not commit it, and run `chmod 600 job.yaml`.
+- **Inside `{ }`, quote variables:** `{ address: '...', username: '${SOURCE_USER}' }`.
+- **`--set source.username=alice`** works; `--set source.password` is an error, because others can see commands.
+- Neither is ever written to the output folder.
+
+pgscrape looks for a password in these places, in this order:
 
 1. `PGSCRAPE_SOURCE_PASSWORD`, `PGSCRAPE_BASELINE_PASSWORD`, `PGSCRAPE_TARGET_PASSWORD` or
    `PGSCRAPE_SCRATCH_PASSWORD`
-2. The PostgreSQL password file: `~/.pgpass`, on Windows `%APPDATA%\postgresql\pgpass.conf`, or the one
+2. `password` in the input file
+3. The PostgreSQL password file: `~/.pgpass`, on Windows `%APPDATA%\postgresql\pgpass.conf`, or the one
    that `PGPASSFILE` names
 
-At a terminal, it looks there first too; `--ask-password` always asks. There is no password switch, and
-a password in a database address is an error.
+If none has it, pgscrape asks, or stops if nobody is at a terminal. `--ask-password` always asks. There is no password
+switch, and a password inside a database address is an error.
+
+## Variables in a .env file
+
+pgscrape also reads variables from a file called `.env` in the folder of the input file:
+
+```bash
+SOURCE_USER=reader
+SOURCE_PASSWORD='any $pecial # characters'
+PGSCRAPE_PG_BIN=/opt/homebrew/opt/libpq/bin
+```
+
+- **For everything that pgscrape reads from the environment:** `${NAME}` in the input file, `PGSCRAPE_..._PASSWORD` and
+  `PGSCRAPE_PG_BIN`. Other programs, such as `pg_dump`, do not see it.
+- **A variable that is really set wins.**
+- **One `NAME=value` a line,** and `#` starts a comment. Put a value with spaces or quotes in `'...'`. `$` has no meaning,
+  so a value cannot use another variable. `export` in front is allowed, so that `source .env` works too.
+- Do not commit it, and run `chmod 600 .env`.
+
+## Roles with other names
+
+If a role of the source has another name on the target, say so under `role_mappings`:
+
+```yaml
+role_mappings:
+  app_test: app_prod              # source: target
+  ${SOURCE_ROLE}: ${TARGET_ROLE}
+```
+
+The new names are used for owners, grants, default privileges, policies, user mappings and `include.roles`, in `export`,
+`diff` and `verify`. Each needs its setting under `include`, such as `privileges: true`.
+
+- Roles that are not listed keep their names. With `privileges: true`, grants that only the target has are still
+  removed.
+- A role that does not exist on the source is an error. So is giving two roles that are both used the same name.
+- **Names inside code stay as they are:** in function bodies, in policy conditions such as `current_user = 'app_test'`,
+  and in rows.
+- `inspect`, and the comments in the SQL files, show the names of the source.
 
 ## In a container
 
@@ -212,7 +277,8 @@ a password in a database address is an error.
 - **Stored passwords:** pass a variable on by its name, `--env PGSCRAPE_SOURCE_PASSWORD`, so that its
   value is not in the command. Or mount a password file:
   `-v "$HOME/.pgpass:/home/pgscrape/.pgpass:ro"`. Its owner must be the user of the container.
-- **Variables** that the input file reads as `${NAME}` also need `--env NAME`.
+- **Variables** that the input file reads as `${NAME}` also need `--env NAME`, or a `.env` file next to it. Leave
+  `PGSCRAPE_PG_BIN` out of that file, because the image has its own programs.
 - **On Windows,** write `"${PWD}:/work"` in PowerShell and leave out `--user`.
 - **A database on your own machine** is not `localhost` in the container. Docker Desktop calls it
   `host.docker.internal`. On Linux, add `--network host` instead and keep `localhost`.
@@ -391,7 +457,8 @@ report only.
 | --- | --- |
 | Cannot run 'pg_dump' | Install the PostgreSQL client tools, and put them on the `PATH` or set `PGSCRAPE_PG_BIN` to their folder |
 | pg_dump is version ..., older than the source | Set `PGSCRAPE_PG_BIN` to the folder of a newer version |
-| No password for the source | There is no terminal to ask at: set `PGSCRAPE_SOURCE_PASSWORD` or use `.pgpass`, which only you may be able to read |
+| No password for the source | There is no terminal to ask at: set `PGSCRAPE_SOURCE_PASSWORD`, `password` in the input file, or use `.pgpass`, which only you may be able to read |
+| role_mappings: not a role on the source | Check the spelling. The name on the source comes first |
 | pg_dump failed: ... permission denied | Your role needs `USAGE` on the schemas and `SELECT` on the tables and sequences. Kinds outside schemas, such as publications, make `pg_dump` read the whole database |
 | pg_dump did not write: subscription ... | Subscriptions need a role that may read them, usually a superuser |
 | More than data.max_rows rows | Leave the table out, filter it with `where`, raise the limit, or give `--allow-large-tables` |

@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.sql.DriverManager;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
@@ -306,12 +307,23 @@ class ObjectDiffIT extends ServerTests {
   /** The pair, with a second schema and settings of each database. */
   private String[] cases(Function<Case, String> before, Function<Case, String> after)
       throws Exception {
+    return cases(before, after, Case::both);
+  }
+
+  private String[] cases(
+      Function<Case, String> before, Function<Case, String> after, Function<Case, String> both)
+      throws Exception {
     // Settings and event triggers act at once, so each side is made in one go.
     var pair = pair("CREATE SCHEMA app;", "", "");
     String left = pair[0].substring(pair[0].lastIndexOf('/') + 1);
-    execute(left, (all(Case::both) + all(after)).replace("DATABASE this", "DATABASE " + left));
-    execute(right, (all(Case::both) + all(before)).replace("DATABASE this", "DATABASE " + right));
+    execute(left, (all(both) + all(after)).replace("DATABASE this", "DATABASE " + left));
+    execute(right, (all(both) + all(before)).replace("DATABASE this", "DATABASE " + right));
     return with(pair, EVERYTHING);
+  }
+
+  /** The source. */
+  private static String database(String[] options) {
+    return options[0].substring(options[0].lastIndexOf('/') + 1);
   }
 
   private void isInLine(String[] options) throws Exception {
@@ -376,6 +388,98 @@ class ObjectDiffIT extends ServerTests {
       { all: true, owner: true, privileges: true, default_privileges: true, roles: true, user_mappings: true,
         publications: true, subscriptions: true, event_triggers: true, tablespaces: true, database_settings: true }\
       """;
+
+  private static final String MAPPINGS =
+      "{ reader_dev: reader, 'Writer \"dev': writer, owner1_dev: owner1, Zed_dev: Zed }";
+
+  /** As on a server where the roles have other names. */
+  private static String dev(String sql) {
+    return sql.replaceAll("\\breader\\b", "reader_dev")
+        .replaceAll("\\bwriter\\b", "\"Writer \"\"dev\"")
+        .replaceAll("\\bowner1\\b", "owner1_dev")
+        .replace("\"Zed\"", "\"Zed_dev\"");
+  }
+
+  /** Comments of pg_dump name the owner as it is on the source, and the report too. */
+  private Map<String, String> sql() throws Exception {
+    var files = written();
+    files.keySet().removeIf(name -> name.equals("manifest.json") || name.equals("report.md"));
+    // Names that need no quotes get some.
+    files.replaceAll((name, text) ->
+        text.replaceAll("(?m)^--.*", "")
+            .replaceAll("\"(reader|writer|owner1)\"", "$1")
+            .lines()
+            .collect(Collectors.joining("\n")));
+    return files;
+  }
+
+  @Test
+  void rolesWithOtherNamesGiveTheSameFiles() throws Exception {
+    execute(
+        "postgres",
+        "DO $$ BEGIN IF to_regrole('reader_dev') IS NULL THEN CREATE ROLE reader_dev;"
+            + " CREATE ROLE \"Writer \"\"dev\"; CREATE ROLE owner1_dev; CREATE ROLE \"Zed_dev\"; END IF; END $$");
+    var same = cases(Case::baseline, Case::source);
+    String target = right;
+    String defaults =
+        "ALTER DEFAULT PRIVILEGES FOR ROLE %s IN SCHEMA cfg GRANT EXECUTE ON FUNCTIONS TO ";
+    execute(database(same), defaults.formatted("owner1") + "reader");
+    var other = cases(c -> dev(c.baseline()), c -> dev(c.source()), c -> dev(c.both()));
+    execute(database(other), defaults.formatted("owner1_dev") + "reader_dev");
+    var mapped =
+        with(
+            other,
+            set("baseline", address(target)),
+            set("target", address(target)),
+            set("role_mappings", MAPPINGS));
+
+    // Without the mappings, the names differ.
+    assertThat(run("diff", ALL, KINDS, with(other, set("baseline", address(target)))).out())
+        .contains("reader_dev");
+
+    succeeds(run("diff", ALL, KINDS, same));
+    var expected = sql();
+    succeeds(run("diff", ALL, KINDS, mapped));
+    var files = sql();
+    assertThat(files.keySet()).isEqualTo(expected.keySet());
+    for (String name : expected.keySet()) {
+      assertThat(files.get(name)).as(name).isEqualTo(expected.get(name)).doesNotContain("_dev");
+    }
+    succeeds(run("apply", ALL, KINDS, with(mapped, "--yes")));
+    succeeds(run("verify", ALL, KINDS, mapped));
+    succeeds(run("verify", ALL, KINDS, with(same, set("target", address(target)))));
+
+    // An export, and a diff with its folder.
+    succeeds(run("export", ALL, KINDS, with(same, "--force")));
+    expected = sql();
+    succeeds(run("export", ALL, KINDS, with(mapped, "--force")));
+    files = sql();
+    for (String name : expected.keySet()) {
+      assertThat(files.get(name)).as(name).isEqualTo(expected.get(name)).doesNotContain("_dev");
+    }
+    succeeds(run("export", ALL, KINDS, with(mapped, "--force", set("output.folder", "./v1"))));
+    String withRoles = KINDS.replace("}", ", roles: true }");
+    succeeds(run("export", ALL, withRoles, with(mapped, "--force")));
+    assertThat(output("02_roles.sql")).contains("owner1", "reader").doesNotContain("_dev");
+    Run nothing = run("diff", ALL, KINDS, with(mapped, set("baseline", "./v1")));
+    succeeds(nothing);
+    assertThat(nothing.out()).contains("Nothing differs");
+  }
+
+  @Test
+  void aMappingThatCannotWorkIsAnError() throws Exception {
+    var options =
+        pair(
+            "CREATE SCHEMA app; CREATE TABLE cfg.t (id int PRIMARY KEY);",
+            "",
+            "GRANT SELECT ON cfg.t TO reader, writer;");
+    Run unknown = run("diff", ALL, KINDS, with(options, set("role_mappings", "{ raeder: x }")));
+    assertThat(unknown.code()).isEqualTo(2);
+    assertThat(unknown.err()).contains("role_mappings: not a role on the source: raeder");
+    Run merged = run("diff", ALL, KINDS, with(options, set("role_mappings", "{ reader: writer }")));
+    assertThat(merged.code()).isEqualTo(2);
+    assertThat(merged.err()).contains("reader and writer are both used, and would both be writer");
+  }
 
   @Test
   void everyKindIsCreatedAndDropped() throws Exception {
